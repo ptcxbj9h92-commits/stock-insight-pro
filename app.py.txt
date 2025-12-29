@@ -1,0 +1,123 @@
+import streamlit as st
+import yfinance as yf
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+st.set_page_config(page_title="Stock Insight Pro v3", layout="wide")
+
+# ---------------- SESSION STATE ----------------
+if "cash" not in st.session_state:
+    st.session_state.cash = 10000
+    st.session_state.portfolio = {}
+
+# ---------------- HEADER ----------------
+st.title("📈 Stock Insight Pro v3")
+st.caption("Learning platform • Fake money • No financial advice")
+
+# ---------------- SIDEBAR ----------------
+st.sidebar.header("Controls")
+ticker = st.sidebar.text_input("Ticker", "AAPL")
+period = st.sidebar.selectbox("Period", ["6mo", "1y", "2y", "5y"])
+
+# ---------------- LOAD DATA ----------------
+stock = yf.Ticker(ticker)
+data = stock.history(period=period)
+
+if data.empty:
+    st.error("No data available")
+    st.stop()
+
+# ---------------- INDICATORS ----------------
+data["MA20"] = data["Close"].rolling(20).mean()
+data["MA50"] = data["Close"].rolling(50).mean()
+
+delta = data["Close"].diff()
+gain = delta.clip(lower=0)
+loss = -delta.clip(upper=0)
+rs = gain.rolling(14).mean() / loss.rolling(14).mean()
+data["RSI"] = 100 - (100 / (1 + rs))
+
+latest = data.iloc[-1]
+
+# ---------------- PRICE CHART ----------------
+fig, ax = plt.subplots(figsize=(8, 4))
+ax.plot(data.index, data["Close"], label="Close")
+ax.plot(data.index, data["MA20"], label="MA20")
+ax.plot(data.index, data["MA50"], label="MA50")
+ax.legend()
+st.pyplot(fig)
+
+# ---------------- AI EXPLANATION ----------------
+st.subheader("🤖 Market Explanation")
+
+explanations = []
+
+if latest["RSI"] < 30:
+    explanations.append("RSI is low, meaning recent selling pressure was strong.")
+elif latest["RSI"] > 70:
+    explanations.append("RSI is high, meaning price rose quickly recently.")
+else:
+    explanations.append("RSI is neutral, showing balanced momentum.")
+
+if latest["Close"] > latest["MA50"]:
+    explanations.append("Price is above the long-term average, showing upward bias.")
+else:
+    explanations.append("Price is below the long-term average, showing weakness.")
+
+st.info(" ".join(explanations))
+
+# ---------------- PAPER TRADING ----------------
+st.subheader("🧪 Paper Trading (Fake Money)")
+
+price = latest["Close"]
+shares = st.number_input("Shares", min_value=1, step=1)
+
+col1, col2 = st.columns(2)
+
+with col1:
+    if st.button("BUY"):
+        cost = shares * price
+        if cost <= st.session_state.cash:
+            st.session_state.cash -= cost
+            st.session_state.portfolio[ticker] = (
+                st.session_state.portfolio.get(ticker, 0) + shares
+            )
+            st.success("Bought successfully")
+        else:
+            st.error("Not enough cash")
+
+with col2:
+    if st.button("SELL"):
+        if st.session_state.portfolio.get(ticker, 0) >= shares:
+            st.session_state.cash += shares * price
+            st.session_state.portfolio[ticker] -= shares
+            st.success("Sold successfully")
+        else:
+            st.error("Not enough shares")
+
+# ---------------- PORTFOLIO ----------------
+st.subheader("💼 Portfolio")
+
+st.write("Cash Balance:", f"${st.session_state.cash:,.2f}")
+st.write("Holdings:", st.session_state.portfolio)
+
+# ---------------- BACKTEST ----------------
+st.subheader("📊 Strategy Backtest (MA20 / MA50)")
+
+signals = pd.DataFrame(index=data.index)
+signals["signal"] = 0
+signals["signal"][20:] = np.where(
+    data["MA20"][20:] > data["MA50"][20:], 1, 0
+)
+signals["positions"] = signals["signal"].diff()
+
+returns = data["Close"].pct_change()
+strategy_returns = returns * signals["signal"].shift(1)
+
+total_return = (1 + strategy_returns).prod() - 1
+
+st.metric("Strategy Return", f"{total_return * 100:.2f}%")
+
+# ---------------- FOOTER ----------------
+st.caption("This app is for learning only. Markets are risky.")
